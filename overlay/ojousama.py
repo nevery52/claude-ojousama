@@ -429,15 +429,34 @@ class Ojousama(QWidget):
         if self.isVisible():
             self.update()
 
+    def sleep_timers(self):
+        if self.frame_timer.isActive():
+            self.frame_timer.stop()
+        if self.follow_timer.isActive():
+            self.follow_timer.stop()
+        if self.state_timer.interval() != 5000:
+            self.state_timer.setInterval(5000)
+
+    def wake_timers(self):
+        if self.state_timer.interval() != 400:
+            self.state_timer.setInterval(400)
+        if not self.frame_timer.isActive():
+            self.frame_timer.start()
+        if not self.follow_timer.isActive():
+            self.follow_timer.start()
+
     def follow(self, z_only=False):
         """贴到 Claude 窗口上，并且正好叠在它上面一层。"""
         if not self.claude or not user32.IsWindow(self.claude):
             self.hide()
+            self.sleep_timers()
             return
         if user32.IsIconic(self.claude):
             self.hide()
+            self.sleep_timers()
             return
         if not self.isVisible():
+            self.wake_timers()
             self.show()
             self.make_no_activate()
         me = self.hwnd
