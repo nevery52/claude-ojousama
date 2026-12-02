@@ -6,6 +6,7 @@
 - 呼吸、眨眼、换表情淡入淡出、被点到会 Q 弹
 """
 import ctypes
+import faulthandler
 import json
 import re
 import logging
@@ -80,6 +81,39 @@ LIMIT_NAMES = {'five_hour': '5 小时额度', 'seven_day': '7 天额度', 'spend
 SESSIONS.mkdir(parents=True, exist_ok=True)
 logging.basicConfig(filename=STATE / 'overlay.log', level=logging.INFO, format='%(asctime)s %(message)s', encoding='utf-8')
 log = logging.getLogger('ojousama')
+
+# 她"没说再见就不见了"时留下线索（2026-12-01 加）：
+# - pythonw 没有控制台，报错原来直接丢掉，现在写进 crash.log
+# - 程序在底层崩掉（不是 Python 报错）时，faulthandler 也会把当时在跑哪一行写进 crash.log
+# - alive.txt 每分钟记一次"还活着"，正常退出时删掉；下次醒来还看到它，就说明上次是无声消失
+CRASH_LOG = open(STATE / 'crash.log', 'a', encoding='utf-8', buffering=1)
+faulthandler.enable(file=CRASH_LOG)
+if sys.stderr is None:
+    sys.stderr = CRASH_LOG
+ALIVE = STATE / 'alive.txt'
+
+
+def log_uncaught(kind, value, tb):
+    log.error('uncaught error', exc_info=(kind, value, tb))
+
+
+sys.excepthook = log_uncaught
+
+
+def note_last_exit():
+    """上次没有正常退出的话，把最后一次"还活着"的时间写进日志。"""
+    try:
+        last = ALIVE.read_text('utf-8').strip()
+    except OSError:
+        return
+    log.info('last run ended without saying goodbye; last seen alive %s', last)
+
+
+def mark_alive():
+    try:
+        ALIVE.write_text(datetime.now().strftime('%Y-%m-%d %H:%M:%S'), 'utf-8')
+    except OSError:
+        pass
 
 # ---------------------------------------------------------------- Win32
 
@@ -941,14 +975,21 @@ def main():
     mutex = kernel32.CreateMutexW(None, False, 'Local\\claude-ojousama-overlay')
     if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
         return
+    note_last_exit()
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
+    # Windows 关机、注销前会先问一声：记下来，和"被强行结束"区分开
+    app.commitDataRequest.connect(lambda _manager: log.info('Windows is shutting down or signing out'))
     widget = Ojousama()
     log.info('started')
+    mark_alive()
+    alive_timer = QTimer(interval=60_000, timeout=mark_alive)
+    alive_timer.start()
     try:
         app.exec()
     finally:
         log.info('stopped')
+        ALIVE.unlink(missing_ok=True)
         del widget, mutex
 
 
